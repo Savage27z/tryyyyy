@@ -5,6 +5,12 @@ for chats your own account is a member of. Only users in `ALLOWED_USERS` can use
 
 ## Setup
 
+**Windows, easiest:** double-click `setup.bat`. It installs Python if needed, creates the venv,
+runs the tests, opens `.env` in Notepad for your keys, logs you in (saving SESSION_STRING
+and ALLOWED_USERS into `.env` itself) and starts the bot. Afterwards use `run.bat`.
+
+**Manual:**
+
 1. Get `API_ID` / `API_HASH` at https://my.telegram.org (API development tools).
 2. Create a bot with @BotFather, copy the token.
 3. Install:
@@ -13,8 +19,8 @@ for chats your own account is a member of. Only users in `ALLOWED_USERS` can use
    .venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
    ```
 4. `cp .env.example .env`, fill in API_ID, API_HASH, BOT_TOKEN.
-5. `.venv/bin/python login.py` — log in with your phone number and code. Paste the
-   printed SESSION_STRING and your user ID (ALLOWED_USERS) into `.env`.
+5. `.venv/bin/python login.py` — log in with your phone number and code. It saves
+   SESSION_STRING and your user ID (ALLOWED_USERS) into `.env` for you.
 6. `.venv/bin/python bot.py`
 
 ## Use
