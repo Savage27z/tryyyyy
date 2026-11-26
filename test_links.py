@@ -37,3 +37,23 @@ def test_invites():
 def test_multiple_links():
     text = "https://t.me/c/1/2 and https://t.me/chan/3"
     assert parse_posts(text) == [(1, 2, 2), ("chan", 3, 3)]
+
+
+class _Msg:
+    def __init__(self, id, gid=None):
+        self.id, self.grouped_id = id, gid
+        self.photo, self.video, self.document, self.audio = True, None, None, None
+
+
+def test_album_batching():
+    from bot import batches
+
+    msgs = [_Msg(1), _Msg(2, 9), _Msg(3, 9), _Msg(4), _Msg(5, 7)]
+    assert [[m.id for m in g] for g in batches(msgs)] == [[1], [2, 3], [4], [5]]
+
+
+def test_album_batching_caps_at_ten():
+    from bot import batches
+
+    sizes = [len(g) for g in batches([_Msg(i, 1) for i in range(12)])]
+    assert sizes == [10, 2]

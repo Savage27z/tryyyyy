@@ -132,7 +132,9 @@ async def fetch(entity, start, end):
     # A single link to one photo of an album: pull in the whole album.
     if start == end and msgs and msgs[0].grouped_id:
         gid = msgs[0].grouped_id
-        around = await user.get_messages(entity, ids=list(range(start - 10, start + 11)))
+        around = await user.get_messages(
+            entity, ids=list(range(max(1, start - 10), start + 11))
+        )
         msgs = [m for m in around if m and m.grouped_id == gid]
     return msgs
 
@@ -151,9 +153,7 @@ async def send_one(chat, msg, workdir: Path, status):
         await send_text(chat, msg)
         return
 
-    path = await user.download_media(
-        msg, file=str(workdir) + "/", progress_callback=Progress(status, "⬇️ Downloading")
-    )
+    path = await download(msg, workdir, status)
     if not path:
         await send_text(chat, msg)
         return
@@ -182,6 +182,56 @@ async def send_one(chat, msg, workdir: Path, status):
 
     if long_caption:
         await send_text(chat, msg)
+
+
+async def download(msg, workdir: Path, status):
+    return await user.download_media(
+        msg, file=str(workdir), progress_callback=Progress(status, "⬇️ Downloading")
+    )
+
+
+def is_album_media(msg) -> bool:
+    return bool(msg.grouped_id and (msg.photo or msg.video or msg.document or msg.audio))
+
+
+async def send_album(chat, msgs, workdir: Path, status):
+    """Send messages that share a grouped_id as one album (up to 10 items)."""
+    paths, captions = [], []
+    try:
+        for m in msgs:
+            p = await download(m, workdir, status)
+            if p:
+                paths.append(p)
+                captions.append((m.message or "")[:CAPTION_LIMIT])
+        if not paths:
+            return
+        await status.edit(f"⬆️ Uploading album ({len(paths)} items)…")
+        try:
+            await bot.send_file(chat, paths, caption=captions, supports_streaming=True)
+        except errors.RPCError:
+            # Mixed media types can't share an album: fall back to one by one.
+            for m in msgs:
+                await send_one(chat, m, workdir, status)
+    finally:
+        for p in paths:
+            Path(p).unlink(missing_ok=True)
+
+
+def batches(msgs):
+    """Group consecutive album items together; everything else goes alone."""
+    out = []
+    for m in msgs:
+        if (
+            out
+            and is_album_media(m)
+            and is_album_media(out[-1][0])
+            and out[-1][0].grouped_id == m.grouped_id
+            and len(out[-1]) < 10
+        ):
+            out[-1].append(m)
+        else:
+            out.append([m])
+    return out
 
 
 # --- handlers ---------------------------------------------------------------
@@ -248,13 +298,18 @@ async def handle_post(event, peer, start, end):
             await status.edit("❌ Post not found (deleted, or wrong link).")
             return
 
-        for i, msg in enumerate(msgs, 1):
-            if len(msgs) > 1:
-                await status.edit(f"📦 {i}/{len(msgs)}")
+        groups = batches(msgs)
+        for i, group in enumerate(groups, 1):
+            msg = group[0]
+            if len(groups) > 1:
+                await status.edit(f"📦 {i}/{len(groups)}")
             while True:
                 try:
-                    await send_one(event.chat_id, msg, workdir, status)
-                    sent += 1
+                    if len(group) > 1:
+                        await send_album(event.chat_id, group, workdir, status)
+                    else:
+                        await send_one(event.chat_id, msg, workdir, status)
+                    sent += len(group)
                     break
                 except errors.FloodWaitError as e:
                     await status.edit(f"⏳ Rate limited, waiting {e.seconds}s…")
@@ -270,9 +325,13 @@ async def handle_post(event, peer, start, end):
 
 
 async def main():
+    if not SESSION_STRING:
+        raise SystemExit("Set SESSION_STRING in .env (run login.py first).")
     if not ALLOWED_USERS:
         raise SystemExit("Set ALLOWED_USERS in .env to your Telegram user ID.")
-    await user.start()
+    await user.connect()
+    if not await user.is_user_authorized():
+        raise SystemExit("SESSION_STRING is invalid or expired. Run login.py again.")
     await bot.start(bot_token=BOT_TOKEN)
     me, b = await user.get_me(), await bot.get_me()
     log.info("user client: %s (%s) | bot: @%s", me.first_name, me.id, b.username)
